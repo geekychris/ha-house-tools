@@ -1,5 +1,6 @@
 """Smoke tests for smart_ac/stats.py."""
 
+import datetime as _dt
 import json
 import pathlib
 import sys
@@ -70,6 +71,11 @@ def test_insert_and_query_observation(tmp_path: pathlib.Path):
         assert summary["turn_off"]["total_saved_w"] == 1200
 
 
+YESTERDAY = (_dt.datetime.now(_dt.timezone.utc).date()
+             - _dt.timedelta(days=1)).isoformat()
+_RECENT = _dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=1)
+
+
 def test_daily_summary_insert_and_weekly_from_db(tmp_path: pathlib.Path):
     with stats.opened(tmp_path / "stats.sqlite3") as conn:
         summary = {
@@ -84,17 +90,17 @@ def test_daily_summary_insert_and_weekly_from_db(tmp_path: pathlib.Path):
                 "_total": {"kwh": 7.8, "usd": 2.34, "rate_usd_per_kwh": 0.30},
             },
             "actions": [{"room": "living", "action": "turn_off",
-                         "reason": "x", "mode": "DEFICIT", "ts": "2026-07-01"}],
+                         "reason": "x", "mode": "DEFICIT", "ts": YESTERDAY}],
             "decision_count": 288,
             "observations": {
                 "turn_off": {"n": 1, "total_saved_w": 1200, "avg_saved_w": 1200},
                 "turn_on": {"n": 0, "total_added_w": 0, "avg_added_w": 0},
             },
         }
-        stats.insert_daily_summary(conn, "2026-07-01", summary,
+        stats.insert_daily_summary(conn, YESTERDAY, summary,
                                     observations_summary=summary["observations"])
         # Second insert (retrospective re-run) replaces
-        stats.insert_daily_summary(conn, "2026-07-01", summary,
+        stats.insert_daily_summary(conn, YESTERDAY, summary,
                                     observations_summary=summary["observations"])
         n = conn.execute("SELECT COUNT(*) FROM daily_summaries").fetchone()[0]
         assert n == 1
@@ -122,7 +128,7 @@ def test_prune(tmp_path: pathlib.Path):
             "outdoor_f, indoor_f_json, ac_on_json, target_json, reasons_json, "
             "actions_json, enabled, unoccupied, raw_json) VALUES ("
             "?, ?, 'NIGHT', 80, 0, 0, 1000, 70, '{}', '{}', '{}', '{}', '[]', 1, 0, '{}')",
-            ("2026-07-03T00:00:00+00:00", "2026-07-03T00:00:00"),
+            (_RECENT.isoformat(), _RECENT.replace(tzinfo=None).isoformat()),
         )
         conn.commit()
         n_before = conn.execute("SELECT COUNT(*) FROM decisions").fetchone()[0]
