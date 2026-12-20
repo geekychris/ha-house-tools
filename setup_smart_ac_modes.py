@@ -65,6 +65,11 @@ HELPERS = [
         "icon": "mdi:home-thermometer",
         "unique": "smart_ac_maintain_mode",
     },
+    {
+        "name": "Smart AC boost mode",
+        "icon": "mdi:solar-power",
+        "unique": "smart_ac_boost_mode",
+    },
 ]
 
 

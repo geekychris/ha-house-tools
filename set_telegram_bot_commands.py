@@ -53,13 +53,17 @@ COMMANDS = [
     {"command": "announce", "description": "Speak with chime (e.g. /announce dinner's ready)"},
     {"command": "sayhere", "description": "Speak through the Pi's local speaker (e.g. /sayhere hello)"},
     {"command": "water", "description": "Tank depth + estimated usage over 24h/3d/7d"},
-    {"command": "ac", "description": "AC on/off (e.g. /ac on master, /ac off kyle)"},
+    {"command": "ac", "description": "AC on/off + multi-room / until / reconcile (e.g. /ac on kyle living until 22:00, /ac reconcile)"},
     {"command": "smart_ac", "description": "Show smart AC scheduler's current decision + reasoning"},
     {"command": "smart_ac_report", "description": "Retrospective: SoC, mode times, per-AC runtime + est. draw"},
     {"command": "smart_ac_weekly", "description": "Weekly rollup: mode-minutes + total cost across last 7 days"},
     {"command": "override", "description": "Pin an AC state (e.g. /override living until 22:00, /override master for 2h)"},
     {"command": "charge_boost", "description": "Favor battery charging over AC use (e.g. /charge_boost 5h, /charge_boost clear)"},
     {"command": "pump", "description": "Water pump status / on / off / boost / reset"},
+    {"command": "occupancy", "description": "Per-bedroom occupancy toggles (e.g. /occupancy guest on)"},
+    {"command": "target", "description": "Per-room comfort targets (e.g. /target master 78, /target all 78)"},
+    # /weather intentionally NOT registered -- openmeteo.py is not deployed in
+    # this install. See docs/WEATHER.md.
 ]
 
 

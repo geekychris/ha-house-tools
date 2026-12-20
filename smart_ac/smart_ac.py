@@ -301,6 +301,19 @@ class Snapshot:
         # when the bank can't afford them. Combined with unoccupied; if the
         # house is occupied this flag is ignored.
         self.maintain_mode = states.get("input_boolean.smart_ac_maintain_mode", {}).get("state") == "on"
+        # Boost mode: opt-in "burn excess sun" overlay on top of maintain.
+        # Only meaningful when maintain_mode + house_occupied=off. See
+        # boost_conditions_met() for the full entry gate.
+        self.boost_mode = states.get("input_boolean.smart_ac_boost_mode", {}).get("state") == "on"
+        # Weather forecast for gating boost. Reads whatever weather entity
+        # cfg["boost_weather_entity"] points at (default weather.forecast_home
+        # from the met.no integration). State is a condition string like
+        # "sunny", "partlycloudy", "cloudy", "rainy", "pouring", "snowy",
+        # "fog", "windy". Empty string if unconfigured / unavailable, which
+        # the boost gate treats as "no verdict, block boost to be safe".
+        self.weather_condition = states.get(
+            cfg.get("boost_weather_entity", "weather.forecast_home"), {}
+        ).get("state", "")
 
         # Charge boost: user says "for the next N hours, favor charging over
         # comfort." Backed by input_datetime.smart_ac_charge_boost_until;
@@ -400,6 +413,20 @@ class SchedulerState:
         # crossing a shed threshold; consumed by the main tick loop, which
         # pushes it to Telegram (if notify_telegram is on) and clears.
         self.pending_notification: str | None = None
+        # Transient (not persisted). Populated in decide() from
+        # boost_conditions_met(); read by publish_status to include the
+        # active/reason in sensor.smart_ac_status attrs.
+        self.boost_last_active: bool = False
+        self.boost_last_reason: str = "not evaluated"
+        # Boost mode tracking (see boost_conditions_met). Peak PV seen so
+        # far today -- proxy for "sun is strong today". Reset when
+        # today_date changes at local midnight. boost_backoff_counter
+        # increments each consecutive tick where SoC drops below the
+        # backoff threshold while boost is active; when it hits the cap
+        # boost disengages until conditions reset.
+        self.today_peak_pv_w: float = 0.0
+        self.today_date: str = ""  # local ISO date; used to detect midnight rollover
+        self.boost_backoff_counter: int = 0
 
     @classmethod
     def load(cls) -> "SchedulerState":
@@ -411,6 +438,9 @@ class SchedulerState:
                 s.manual_override_until = d.get("manual_override_until", {})
                 s.pending_observations = d.get("pending_observations", [])
                 s.soc_shed_step_idx = d.get("soc_shed_step_idx")
+                s.today_peak_pv_w = float(d.get("today_peak_pv_w") or 0.0)
+                s.today_date = d.get("today_date", "")
+                s.boost_backoff_counter = int(d.get("boost_backoff_counter") or 0)
             except Exception:
                 pass
         return s
@@ -421,6 +451,9 @@ class SchedulerState:
             "manual_override_until": self.manual_override_until,
             "pending_observations": self.pending_observations,
             "soc_shed_step_idx": self.soc_shed_step_idx,
+            "today_peak_pv_w": self.today_peak_pv_w,
+            "today_date": self.today_date,
+            "boost_backoff_counter": self.boost_backoff_counter,
         }, indent=2))
 
     def get_dt(self, dct: dict[str, str], room: str) -> dt.datetime | None:
@@ -861,11 +894,136 @@ def apply_soc_safety(
     return kept
 
 
+def _update_tick_counters(snap: Snapshot, sched: SchedulerState) -> None:
+    """Per-tick maintenance of persisted counters used by boost.
+
+    - today_peak_pv_w: max PV wattage observed today. Reset when the
+      local calendar date rolls over. The value is meaningful only
+      when it was captured with a non-full bank (PV curtails at 100%
+      SoC); we accept the noise because a full-bank day would already
+      have shown its peak PV earlier while charging.
+    - boost_backoff_counter: reset here on the up-swing; incremented
+      only inside boost_conditions_met() when the SoC-drop trigger
+      fires. Zeroed when SoC recovers above the exit hysteresis.
+    """
+    today = snap.now.astimezone().date().isoformat()
+    if sched.today_date != today:
+        sched.today_date = today
+        sched.today_peak_pv_w = 0.0
+    if snap.pv_power_w > sched.today_peak_pv_w:
+        sched.today_peak_pv_w = float(snap.pv_power_w)
+
+
+def boost_conditions_met(
+    snap: Snapshot, sched: SchedulerState, cfg: dict,
+) -> tuple[bool, str]:
+    """Evaluate the boost entry gate. Returns (allow, reason_if_blocked).
+
+    Boost is an OPT-IN overlay on top of maintain mode that raises the
+    cap so we can burn excess sun into more AC load when the bank is
+    already full. All of the following must be true:
+
+      1. snap.maintain_mode AND snap.boost_mode AND snap.unoccupied
+      2. snap.soc >= boost_min_soc (default 100 -- bank is full)
+      3. In the boost time window (default: sunrise+2h .. sunset-90min)
+      4. sched.today_peak_pv_w >= boost_min_peak_pv_w (default 8000 --
+         we've PROVEN the sun is strong today; instant PV is not a
+         valid signal because it curtails at 100% SoC)
+      5. Weather forecast condition is not in boost_weather_block_conditions
+         (default: rainy / pouring / snowy / fog / cloudy)
+
+    Backoff: once active, if snap.soc drops below boost_backoff_soc
+    (default 95) we increment sched.boost_backoff_counter. Once it hits
+    boost_backoff_ticks (default 2), boost disengages. The counter
+    resets when SoC climbs back above boost_backoff_soc + hysteresis
+    (SOC_SHED_RECOVERY_DELTA, i.e. 98% by default) so a single dip
+    doesn't cause permanent disable.
+    """
+    # (1) opt-in + occupancy gate
+    if not (snap.maintain_mode and snap.boost_mode and snap.unoccupied):
+        return False, "not in maintain+boost+unoccupied mode"
+
+    # Backoff hysteresis: reset counter when SoC recovers well past
+    # the threshold. If we're currently in backoff-active state, stay
+    # blocked until we recover.
+    backoff_soc = cfg.get("boost_backoff_soc", 95)
+    if snap.soc >= backoff_soc + SOC_SHED_RECOVERY_DELTA:
+        sched.boost_backoff_counter = 0
+    if sched.boost_backoff_counter >= cfg.get("boost_backoff_ticks", 2):
+        return False, (
+            f"boost backoff active (SoC hasn't recovered above "
+            f"{backoff_soc + SOC_SHED_RECOVERY_DELTA}%)"
+        )
+
+    # (2) bank full enough
+    min_soc = cfg.get("boost_min_soc", 100)
+    if snap.soc < min_soc:
+        return False, f"SoC {snap.soc:.0f}% < boost_min_soc {min_soc}%"
+
+    # (3) time window (sun-relative so it adapts seasonally)
+    win_after_sunrise = dt.timedelta(minutes=cfg.get("boost_window_min_after_sunrise", 120))
+    win_before_sunset = dt.timedelta(minutes=cfg.get("boost_window_min_before_sunset", 90))
+    win_start = snap.sunrise + win_after_sunrise
+    win_end = snap.sunset - win_before_sunset
+    if not (win_start <= snap.now <= win_end):
+        return False, (
+            f"outside boost window "
+            f"[{win_start.astimezone().strftime('%H:%M')}, "
+            f"{win_end.astimezone().strftime('%H:%M')}]"
+        )
+
+    # (4) sun strong today (PV proven via earlier peak, not curtailed instant reading)
+    min_peak = cfg.get("boost_min_peak_pv_w", 8000)
+    if sched.today_peak_pv_w < min_peak:
+        return False, (
+            f"today's peak PV {sched.today_peak_pv_w:.0f}W < "
+            f"boost_min_peak_pv_w {min_peak}W"
+        )
+
+    # (5) weather forecast
+    bad = set(cfg.get("boost_weather_block_conditions", [
+        "rainy", "pouring", "snowy", "fog", "cloudy",
+    ]))
+    cond = (snap.weather_condition or "").lower()
+    if cond in bad:
+        return False, f"weather is {cond!r} (in block list)"
+    if not cond:
+        # Unavailable / unconfigured — refuse boost to be safe rather
+        # than trust a stale forecast.
+        return False, "weather entity unavailable — boost blocked for safety"
+
+    # Once we're actively boosting, track SoC dips so we can bail if
+    # load consistently outstrips PV. This lives here (not in a
+    # separate helper) so entry+exit accounting is in one place.
+    if snap.soc < backoff_soc:
+        sched.boost_backoff_counter += 1
+        max_ticks = cfg.get("boost_backoff_ticks", 2)
+        if sched.boost_backoff_counter >= max_ticks:
+            return False, (
+                f"boost backoff triggered: SoC {snap.soc:.0f}% < "
+                f"{backoff_soc}% for {sched.boost_backoff_counter} consecutive ticks"
+            )
+
+    return True, "boost active"
+
+
 def decide(snap: Snapshot, sched: SchedulerState, cfg: dict) -> tuple[
     dict[str, bool], str, dict[str, str]
 ]:
     """Returns (target_on_off_per_room, mode_string, per_room_reason)."""
+    _update_tick_counters(snap, sched)
     eff = effective_params(snap, cfg)
+    # Boost: raise the cap when opt-in conditions are met. Only meaningful
+    # for maintain mode (checked inside boost_conditions_met). Keep the
+    # verdict so we can log/expose it via publish_status.
+    boost_active, boost_reason = boost_conditions_met(snap, sched, cfg)
+    sched.boost_last_active = boost_active
+    sched.boost_last_reason = boost_reason
+    if boost_active:
+        eff["max_total"] = cfg.get(
+            "maintain_boost_max_acs_total", 5,
+        )
+        eff["mode_label"] = "BOOST"
     night_min = eff["night_min"]
     evening_min = eff["evening_min"]
     priority = eff["priority"]
@@ -1148,6 +1306,7 @@ def log_decision(
         "enabled": snap.enabled,
         "unoccupied": snap.unoccupied,
         "maintain_mode": getattr(snap, "maintain_mode", False),
+        "boost_mode": getattr(snap, "boost_mode", False),
         "target": {r: on for r, on in target.items()},
         "target_on": sorted([r for r, on in target.items() if on]),
         "actions": [f"{r}:{a}" for r, a in actions],
@@ -1413,6 +1572,11 @@ def publish_status(
         "enabled": snap.enabled,
         "unoccupied": snap.unoccupied,
         "maintain_mode": getattr(snap, "maintain_mode", False),
+        "boost_mode": getattr(snap, "boost_mode", False),
+        "boost_active": bool(sched and getattr(sched, "boost_last_active", False)),
+        "boost_reason": (sched.boost_last_reason if sched and getattr(sched, "boost_last_reason", None) else "not evaluated"),
+        "today_peak_pv_w": (round(sched.today_peak_pv_w) if sched and getattr(sched, "today_peak_pv_w", None) else 0),
+        "weather_condition": getattr(snap, "weather_condition", ""),
         "notify_telegram": snap.notify_telegram,
         "occupied_bedrooms": sorted(getattr(snap, "occupied_bedrooms", set())),
         "occupancy_configured": sorted(getattr(snap, "occupancy_configured", set())),
