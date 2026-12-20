@@ -127,6 +127,10 @@ def main() -> None:
         *py("setup_water_statistics_sensors.py"),
     )
     run(
+        "Phase 2.3.1: Pump utility_meter helpers (water-used-today)",
+        *py("setup_pump_utility_meters.py"),
+    )
+    run(
         "Phase 2.4: Energy dashboard prefs (built-in Energy page)",
         *py("setup_energy_prefs.py"),
         env_extra={"HA_URL": ws_url},
@@ -144,6 +148,16 @@ def main() -> None:
     run(
         "Phase 2.7: Smart AC charge-boost helpers",
         *py("setup_smart_ac_charge_boost.py"),
+        env_extra={"HA_URL": ws_url},
+    )
+    run(
+        "Phase 2.8: Bedroom occupancy helpers (per-bedroom on/off toggles)",
+        *py("setup_bedroom_occupancy_helpers.py"),
+        env_extra={"HA_URL": ws_url},
+    )
+    run(
+        "Phase 2.9: Per-room comfort target sliders (input_number)",
+        *py("setup_comfort_target_helpers.py"),
         env_extra={"HA_URL": ws_url},
     )
 
@@ -165,8 +179,21 @@ def main() -> None:
         "create_telegram_override_command.py",
         "create_telegram_charge_boost_command.py",
         "create_telegram_pump_command.py",
+        "create_telegram_occupancy_command.py",
+        "create_telegram_target_command.py",
         "create_telegram_battery_alert.py",
+        "create_telegram_pump_runtime_alert.py",
+        "create_telegram_pump_fault_alert.py",
+        "create_telegram_overnight_leak_alert.py",
+        "create_telegram_water_tank_low_alert.py",
+        "create_telegram_water_leak_alert.py",
+        "create_telegram_inverter_offline_alert.py",
+        "create_telegram_bedtime_rollup.py",
+        # Weather-dependent scripts (create_telegram_weather_command.py,
+        # create_telegram_weather_ac_hint.py) intentionally omitted --
+        # openmeteo.py is not deployed in this install. See docs/WEATHER.md.
         "create_ac_toggle_automations.py",
+        "create_smart_ac_reconcile_automation.py",
         "create_smart_ac_nap_mode_automation.py",
         "create_sleep_window_automations.py",
         # Solar-surplus + Z-Wave notification logger are optional; they land

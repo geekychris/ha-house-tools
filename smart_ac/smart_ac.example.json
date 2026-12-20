@@ -92,6 +92,17 @@
   "maintain_night_room": "living",
   "maintain_evening_extra_required": [],
 
+  "_boost_comment": "OPT-IN 'burn excess sun' overlay for maintain mode. Toggle: input_boolean.smart_ac_boost_mode. Only fires when the bank is full AND we're in the strong-sun window AND today's peak PV proves the sun is real (instant PV curtails at 100% SoC so isn't a valid live signal) AND the weather forecast isn't bad. Backs off if SoC drops below boost_backoff_soc for boost_backoff_ticks consecutive ticks. Values below are SF summer defaults; tune boost_min_peak_pv_w to ~80-90% of your inverter's actual observed max.",
+  "boost_min_soc": 100,
+  "maintain_boost_max_acs_total": 5,
+  "boost_window_min_after_sunrise": 120,
+  "boost_window_min_before_sunset": 90,
+  "boost_min_peak_pv_w": 8000,
+  "boost_weather_entity": "weather.forecast_home",
+  "boost_weather_block_conditions": ["rainy", "pouring", "snowy", "fog", "cloudy"],
+  "boost_backoff_soc": 95,
+  "boost_backoff_ticks": 2,
+
   "_party_comment": "Triggered by input_boolean.smart_ac_party_mode. Adds common-area ACs to the always-run set and lowers the comfort target.",
   "party_night_min_acs": ["master", "kids", "guest", "living", "dining"],
   "party_comfort_target_f": 75,

@@ -171,6 +171,81 @@ the safety-minimum set).
   action and extended the pin past `<T>`). If you want a "hold for 30 min",
   use `/override <room> for 30m` (or without on/off to pin the current state).
 
+### Per-bedroom occupancy overlay
+
+Independent of Unoccupied mode (which is house-wide "nobody's home") the scheduler supports **per-bedroom occupancy toggles** *and* **time-of-day windows** so you can say "guest room is empty tonight" or "kyle isn't in his room until 22:00" without touching config files. Set up by [`setup_bedroom_occupancy_helpers.py`](../setup_bedroom_occupancy_helpers.py):
+
+| Helper | Default | Meaning |
+|---|---|---|
+| `input_boolean.bedroom_master_occupied` | on | Parents' room in use |
+| `input_datetime.bedroom_master_occupied_from` | 21:00 | Master occupancy window start |
+| `input_datetime.bedroom_master_occupied_until` | 07:00 | Master occupancy window end |
+| `input_boolean.bedroom_kyle_occupied` | on | Kid's room in use |
+| `input_datetime.bedroom_kyle_occupied_from` | 22:00 | |
+| `input_datetime.bedroom_kyle_occupied_until` | 06:30 | |
+| `input_boolean.bedroom_guest_occupied` | off | Flip on when a guest arrives |
+| `input_datetime.bedroom_guest_occupied_from` | 22:00 | |
+| `input_datetime.bedroom_guest_occupied_until` | 08:00 | |
+
+Config wires which entities correspond to which bedroom:
+
+```json
+"occupancy_entity_for_room": {
+  "master": "input_boolean.bedroom_master_occupied",
+  "kyle":   "input_boolean.bedroom_kyle_occupied",
+  "guest":  "input_boolean.bedroom_guest_occupied"
+},
+"occupancy_window_entities_for_room": {
+  "master": {"from": "input_datetime.bedroom_master_occupied_from",
+             "to":   "input_datetime.bedroom_master_occupied_until"},
+  "kyle":   {"from": "input_datetime.bedroom_kyle_occupied_from",
+             "to":   "input_datetime.bedroom_kyle_occupied_until"},
+  "guest":  {"from": "input_datetime.bedroom_guest_occupied_from",
+             "to":   "input_datetime.bedroom_guest_occupied_until"}
+}
+```
+
+**How the filter works:** at each 5-min tick, a bedroom is considered *occupied* when:
+
+  (toggle is ON) AND (current local time is inside its [from, to) window)
+
+The scheduler then does two things:
+
+1. **Filter** `night_min_acs` and `evening_min_acs` down to currently-occupied bedrooms. A bedroom that fails either check drops out of the always-cooled sets *even though it's still listed in `night_min_acs`*.
+2. **Force-include** any bedroom that has BOTH a toggle AND a window configured AND is currently active on both. This adds the bedroom to the target regardless of what mode logic would otherwise decide — so a "master occupied 21:00-08:00" bedroom stays cooled through DEFICIT / CHARGE_BEHIND mornings, matching the user intent of "I'm still in the room, keep it cool". CHARGE_BOOST (explicit user opt-out) still wins.
+
+Rooms not present in `occupancy_entity_for_room` are treated as implicitly occupied. Rooms not present in `occupancy_window_entities_for_room` are treated as implicitly in-window for the filter step but do *not* get force-included (force-include requires an explicit window). Both maps are optional — omit them to keep prior behaviour.
+
+**Window semantics:**
+
+- `21:00 -> 07:00` (from > to) wraps midnight: window active from 21:00 through midnight through 07:00.
+- `09:00 -> 17:00` (from < to) same-day: window active 09:00 to 17:00.
+- `00:00 -> 00:00` (from == to) treated as "always in-window" (window filter disabled — useful if you want to control a bedroom purely by the toggle).
+- Broken / unavailable time helpers fail-safe as "in-window" so a sensor blip doesn't silently disable cooling.
+
+**Interaction with other modes:**
+
+- **Normal (OCC):** filter is applied. This is what you want ~99% of the time.
+- **Vacation / Unoccupied / Party:** filter is *not* applied — those modes have their own `night_min_acs` overrides which already reflect the intent (empty for vacation, or `night_min + [living, dining]` for party). If a party is running with a guest arriving, they can just use whatever room is available and the /occupancy toggle won't matter.
+
+**How to change:**
+
+- **HA dashboard:** the Energy dashboard's "Air Conditioners" card has a "Bedroom occupancy" section with the three toggles + six datetime pickers. Tap the toggle to flip, tap a time picker to open HA's native time widget.
+- **Telegram:**
+  - `/occupancy` — show every bedroom's toggle and current window.
+  - `/occupancy guest on` (or `off`) — flip a single toggle.
+  - `/occupancy all on|off` — flip every toggle.
+  - `/occupancy master from 21:00 to 07:00` — set a window (both bounds at once).
+  See [`create_telegram_occupancy_command.py`](../create_telegram_occupancy_command.py).
+- **Directly:** any HA method that flips an `input_boolean` or updates an `input_datetime` (voice, script, another automation).
+
+**Reasoning surfaced:** when a bedroom is filtered out, the smart_ac status sensor's `reasons[<room>]` distinguishes the two failure modes:
+
+- `"unoccupied (bedroom occupancy toggle off)"` — flip the toggle to fix.
+- `"outside occupancy window (bedroom_<room>_occupied_from/_to)"` — adjust the window.
+
+The status attributes also expose `occupied_bedrooms` (toggle currently on), `in_occupancy_window` (current time inside its window), `occupancy_configured` (rooms with a toggle), and `occupancy_window_configured` (rooms with a window) for downstream consumers.
+
 ### Unoccupied mode
 
 When `input_boolean.house_unoccupied` is ON, several config keys get overridden
@@ -217,13 +292,18 @@ Full config is `/home/chris/smart_ac/smart_ac.json` on pi-sf. Edit, then
 | `evening_min_acs` | list | `[master]` | Required during EVENING (post-sun, pre-bedtime). Usually smaller than night_min. Falls back to night_min_acs if unset. |
 | `evening_extra_required` | list | `[living]` | Added to evening_min during EVENING |
 | `day_priority` | list | `[living, dining, office]` | Order in which extras are added in ON_TRACK / SURPLUS |
+| `occupancy_entity_for_room` | dict | absent | Per-bedroom occupancy overlay: `{room: input_boolean_id}`. When set, the scheduler filters `night_min_acs` and `evening_min_acs` down to rooms whose toggle is ON. See [Per-bedroom occupancy overlay](#per-bedroom-occupancy-overlay). |
+| `occupancy_window_entities_for_room` | dict | absent | Per-bedroom time-of-day windows layered on top of the toggles: `{room: {"from": input_datetime_id, "to": input_datetime_id}}`. A bedroom is only occupied when its toggle is ON AND local time is inside its window (windows wrap midnight). Rooms without a window entry are always in-window. |
 
 **Comfort thresholds**
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `comfort_target_f` | float | 78 | Sensored-room indoor threshold |
-| `unsensored_assume_hot_above_outdoor_f` | float | 80 | Outdoor threshold for unsensored rooms |
+| `comfort_target_f` | float | 78 | Global sensored-room indoor threshold (fallback when a room isn't listed in `comfort_target_for_room`) |
+| `comfort_target_for_room` | dict | `{}` | Per-room comfort target JSON fallback. Used when the slider entity below is missing or unavailable. At SF, `{master: 83, kyle: 83, guest: 83}`. |
+| `comfort_target_entity_for_room` | dict | `{}` | Live per-room comfort target sliders (`{room: input_number_id}`). Preferred over the JSON fallback and the global. Created by `setup_comfort_target_helpers.py`; adjustable via HA dashboard, `/target` Telegram command, or any HA service call. Applies at the next 5-min tick without a service restart. |
+| `unsensored_assume_hot_above_outdoor_f` | float | 80 | Fallback outdoor threshold for unsensored rooms (used only when `unsensored_proxy_room` is unset or its sensor is unavailable) |
+| `unsensored_proxy_room` | string | null | Use this room's indoor sensor as the "needs cooling" signal for rooms that don't have their own sensor. Compared against the per-room target (or `comfort_target_f` if no override). At SF, `"living"` — dining / office / kyle / guest track the living-room temperature. Set null to disable. |
 | `ac_power_estimate_w` | int | 1000 | Not currently used in the on/off decision (kept for future) |
 
 **Hysteresis**

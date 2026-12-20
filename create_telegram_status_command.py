@@ -110,6 +110,14 @@ S_LOAD_TODAY = f"{INVERTER}_load_energy"  # also more reliable than `consumption
 WATER_DEPTH = "sensor.water_depth_sensor_distance"
 WATER_GAL_PER_FOOT = 350  # match create_energy_dashboard.py default
 
+# Utility_meter helper created by setup_pump_utility_meters.py. Its state
+# is today-so-far (gal); attribute `last_period` is yesterday's total.
+# HA auto-derives the entity_id from the source device (the DAB pump is in
+# the "North Wall" area with device name "easy mini"), so overriding the
+# name won't rename the entity. If you move / rename the device, update
+# this to whatever entity HA settles on.
+WATER_USED_TODAY = "sensor.north_wall_easy_mini_water_used_today"
+
 # Zbeacon TH01 temp/humidity sensors, mapped by area via the device registry.
 # Re-derive via:  config/device_registry/list  +  config/entity_registry/get
 # if you ever swap/move sensors. Temps already in °F.
@@ -136,6 +144,18 @@ ALERT_ENTITY = "automation.telegram_battery_solar_alert"
 # toggles, Zigbee identify buttons, camera time-watermark toggles, etc.).
 ON_LIST_DENY = ["do_not_disturb", "identify", "time_watermark", "echo_"]
 ON_LIST_FILTER = " and ".join(f"'{tok}' not in s.entity_id" for tok in ON_LIST_DENY)
+
+# Rooms whose input_boolean.ac_<room> we walk for the "Air conditioners on"
+# section. Must match ROOMS in setup_ac_input_booleans.py.
+AC_ROOMS = ["master", "guest", "dining", "living", "office", "kyle"]
+AC_ENTITIES_LIST = "[" + ", ".join(f"'input_boolean.ac_{r}'" for r in AC_ROOMS) + "]"
+
+# Bedrooms with per-room occupancy toggles (created by
+# setup_bedroom_occupancy_helpers.py). Must match BEDROOMS there.
+BEDROOMS = ["master", "kyle", "guest"]
+BEDROOM_ENTITIES_LIST = "[" + ", ".join(
+    f"'input_boolean.bedroom_{b}_occupied'" for b in BEDROOMS
+) + "]"
 
 # Plain-text reply. Telegram preserves whitespace so the column alignment
 # renders fine in the chat. The "Currently on" Jinja loop walks both light
@@ -176,10 +196,26 @@ Water tank
   {{{{ states('{WATER_DEPTH}') | float(0) | round(2) }}}} ft \
 (~{{{{ (states('{WATER_DEPTH}') | float(0) * {WATER_GAL_PER_FOOT}) | round(0) | int }}}} gal)
 
+Water used
+  Today       {{{{ states('{WATER_USED_TODAY}') | float(0) | round(0) | int }}}} gal
+  Yesterday   {{{{ (state_attr('{WATER_USED_TODAY}', 'last_period') or 0) | float(0) | round(0) | int }}}} gal
+
 Last alert: \
 {{%- set t = state_attr('{ALERT_ENTITY}', 'last_triggered') -%}}
 {{%- if t %}} {{{{ relative_time(as_datetime(t)) }}}} ago
 {{%- else %}} never
+{{%- endif %}}
+
+Air conditioners on:\
+{{%- set acs_on = expand({AC_ENTITIES_LIST}) | selectattr('state', 'equalto', 'on') | list -%}}
+{{%- if acs_on %}}{{% for s in acs_on %}} {{{{ s.entity_id | replace('input_boolean.ac_', '') }}}}{{% if not loop.last %}},{{% endif %}}{{% endfor %}}
+{{%- else %}} none
+{{%- endif %}}
+
+Occupied bedrooms:\
+{{%- set beds_on = expand({BEDROOM_ENTITIES_LIST}) | selectattr('state', 'equalto', 'on') | list -%}}
+{{%- if beds_on %}}{{% for s in beds_on %}} {{{{ s.entity_id | replace('input_boolean.bedroom_', '') | replace('_occupied', '') }}}}{{% if not loop.last %}},{{% endif %}}{{% endfor %}}
+{{%- else %}} none
 {{%- endif %}}
 
 Currently on:{{% for s in (states.light | list + states.switch | list) if s.state == 'on' and {ON_LIST_FILTER} %}}

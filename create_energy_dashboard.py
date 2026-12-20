@@ -356,8 +356,38 @@ DASHBOARD_CONFIG = {
                             "entities": [
                                 {"entity": "input_boolean.smart_ac_enabled", "name": "Smart scheduler"},
                                 {"entity": "input_boolean.smart_ac_notify_telegram", "name": "Notify on Telegram"},
+                                {"entity": "input_boolean.smart_ac_reconcile_enabled", "name": "Reconcile Alexa every 30 min"},
                                 {"entity": "input_boolean.house_occupied", "name": "House occupied"},
-                                {"type": "section"},
+                                {"type": "section", "label": "Comfort targets (°F)"},
+                                # Per-room comfort target sliders. See
+                                # setup_comfort_target_helpers.py. The smart_ac
+                                # scheduler prefers these live values over the
+                                # JSON comfort_target_for_room fallback. Range
+                                # 68-90F; slider step 1F.
+                                {"entity": "input_number.comfort_target_living", "name": "Living"},
+                                {"entity": "input_number.comfort_target_dining", "name": "Dining"},
+                                {"entity": "input_number.comfort_target_office", "name": "Office"},
+                                {"entity": "input_number.comfort_target_master", "name": "Master"},
+                                {"entity": "input_number.comfort_target_kyle",   "name": "Kyle"},
+                                {"entity": "input_number.comfort_target_guest",  "name": "Guest"},
+                                {"type": "section", "label": "Bedroom occupancy"},
+                                # Per-bedroom toggle + time-of-day window. See
+                                # setup_bedroom_occupancy_helpers.py. A bedroom
+                                # counts as occupied only when the toggle is ON
+                                # AND the current local time is inside the
+                                # [from, to) window. Windows wrap midnight
+                                # (from > to = overnight). Setting from == to
+                                # disables the window filter for that room.
+                                {"entity": "input_boolean.bedroom_master_occupied", "name": "Master occupied"},
+                                {"entity": "input_datetime.bedroom_master_occupied_from",  "name": "  Master from"},
+                                {"entity": "input_datetime.bedroom_master_occupied_until", "name": "  Master until"},
+                                {"entity": "input_boolean.bedroom_kyle_occupied", "name": "Kyle occupied"},
+                                {"entity": "input_datetime.bedroom_kyle_occupied_from",  "name": "  Kyle from"},
+                                {"entity": "input_datetime.bedroom_kyle_occupied_until", "name": "  Kyle until"},
+                                {"entity": "input_boolean.bedroom_guest_occupied", "name": "Guest occupied"},
+                                {"entity": "input_datetime.bedroom_guest_occupied_from",  "name": "  Guest from"},
+                                {"entity": "input_datetime.bedroom_guest_occupied_until", "name": "  Guest until"},
+                                {"type": "section", "label": "AC toggles"},
                                 {"entity": "input_boolean.ac_master", "name": "Master"},
                                 {"entity": "input_boolean.ac_guest", "name": "Guest"},
                                 {"entity": "input_boolean.ac_dining", "name": "Dining"},

@@ -44,6 +44,12 @@ BOOLEANS = [
     ("smart_ac_enabled", "Smart AC enabled", "mdi:robot", True),
     ("smart_ac_notify_telegram", "Smart AC notify Telegram", "mdi:send-circle-outline", False),
     ("house_unoccupied", "House unoccupied", "mdi:home-export-outline", False),
+    # Reconciliation defense against Alexa/SmartLife bridge drift: every 30
+    # min the reconcile automation re-fires the Alexa routine matching
+    # each input_boolean.ac_<room>'s current state. Idempotent from Alexa's
+    # side, so replaying doesn't cause surprises. Flip off if the periodic
+    # Alexa chatter is annoying (or during party mode etc.).
+    ("smart_ac_reconcile_enabled", "Smart AC reconcile enabled", "mdi:sync", True),
 ]
 
 

@@ -230,6 +230,7 @@ def view_dashboard() -> bytes:
       <div>Notify TG</div><div>{a.get('notify_telegram')}</div>
       <div>Unoccupied</div><div>{a.get('unoccupied')}</div>
       <div>Maintain</div><div>{'<span class="status-good">ON</span>' if a.get('maintain_mode') else 'off'}</div>
+      <div>Boost</div><div>{'<span class="status-good">ACTIVE</span>' if a.get('boost_active') else ('<span class="status-warn">armed</span>' if a.get('boost_mode') else 'off')} <span class="subtle">({a.get('boost_reason','?')})</span></div>
       <div>Last eval</div><div class="subtle">{last}</div>
     </div>
   </div>
